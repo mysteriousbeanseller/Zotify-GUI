@@ -1,0 +1,56 @@
+name: Build desktop applications
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.9'
+          architecture: x64
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -v
+      - run: python release_tools/fetch_dependencies.py windows
+      - run: python build_windows.py
+      - name: Launch packaged GUI in an isolated profile
+        shell: pwsh
+        run: |
+          $env:ZOTIFY_APP_HOME = "$env:RUNNER_TEMP\zotify-smoke"
+          $report = "$env:RUNNER_TEMP\smoke.json"
+          $process = Start-Process -FilePath "dist\Zotify-GUI-Windows\Zotify-GUI.exe" -ArgumentList @('--smoke-test', $report) -PassThru
+          if (-not $process.WaitForExit(60000)) { $process.Kill(); throw 'GUI launch timed out' }
+          if ($process.ExitCode -ne 0) { throw 'Packaged GUI failed' }
+          Get-Content $report
+          Compress-Archive -Path dist/Zotify-GUI-Windows -DestinationPath dist/Zotify-GUI-0.6.0-Windows-x64-preview.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Windows-x64-preview
+          path: dist/*.zip
+  macos:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install official framework Python
+        run: |
+          curl -fL https://www.python.org/ftp/python/3.11.9/python-3.11.9-macos11.pkg -o /tmp/python.pkg
+          pkgutil --check-signature /tmp/python.pkg
+          sudo installer -pkg /tmp/python.pkg -target /
+          /Library/Frameworks/Python.framework/Versions/3.11/bin/python3 -m venv .build-venv
+          .build-venv/bin/python -m pip install -r requirements.txt
+      - run: .build-venv/bin/python -m unittest discover -s tests -v
+      - run: .build-venv/bin/python release_tools/fetch_dependencies.py macos
+      - run: .build-venv/bin/python native/build_swift.py --test
+      - run: .build-venv/bin/python build_native.py --ffmpeg vendor/media/ffmpeg --packages .build-venv/lib/python3.11/site-packages
+      - run: .build-venv/bin/python -m release_tools.package_dmg 'dist/Zotify Desktop.app' dist/Zotify-Desktop-0.6.0-Intel.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macOS-Intel
+          path: |
+            dist/*.dmg
+            dist/*.sha256
