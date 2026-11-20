@@ -87,9 +87,11 @@ class RuntimeTests(unittest.TestCase):
                                   {'output': '/tmp/my music', 'format': 'mp3', 'quality': 'very-high'})
         self.assertEqual(args[:2], ['app', '--zotify-cli'])
         self.assertEqual(args[-1], 'very_high')
-        self.assertIn('/tmp/my music', args)
+        self.assertEqual(os.path.normcase(os.path.normpath(args[args.index('--root-path') + 1])),
+                         os.path.normcase(os.path.normpath('/tmp/my music')))
         self.assertIn('--codec', args)
 
 
 if __name__ == '__main__':
     unittest.main()
+
