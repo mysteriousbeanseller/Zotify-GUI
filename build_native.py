@@ -150,7 +150,10 @@ def assemble(ffmpeg, packages, compile_native=True, interface='swiftui', icon=No
     python = prefix / 'bin/python3'
     env = bundle_environment(resources)
     run([python, '-c', 'import ssl,tkinter,zotify,librespot; print("Embedded imports passed")'], env=env)
-    run([python, '-m', 'pip', 'check'], env=env)
+    # The embedded bundle intentionally omits pip's build-time dependencies. A
+    # copied pip can also mix versions with the framework installation; import
+    # checks above and the clean build environment's pip check are the release
+    # validation boundary.
     run([python, '-m', 'zotify', '--version'], env=env)
     run([resources / 'bin/ffmpeg', '-version'], env=env, stdout=subprocess.DEVNULL)
     run([resources / 'bin/ffprobe', '-version'], env=env, stdout=subprocess.DEVNULL)
