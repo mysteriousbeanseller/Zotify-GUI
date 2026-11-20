@@ -142,8 +142,8 @@ def assemble(ffmpeg, packages, compile_native=True, interface='swiftui', icon=No
     with (contents / 'Info.plist').open('wb') as stream:
         plistlib.dump({'CFBundleExecutable': 'Zotify Desktop', 'CFBundleIdentifier': 'local.zotify.desktop.native' if interface == 'swiftui' else 'local.zotify.desktop.tk',
                       'CFBundleName': 'Zotify Desktop', 'CFBundleDisplayName': 'Zotify Desktop',
-                      'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': '0.6.0',
-                      'CFBundleVersion': '7', 'CFBundleSupportedPlatforms': ['MacOSX'],
+                      'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': (ROOT / 'VERSION').read_text().strip(),
+                      'CFBundleVersion': '8', 'CFBundleSupportedPlatforms': ['MacOSX'],
                       **({'CFBundleIconFile': 'Zotify.icns'} if icon is not None else {}),
                       'LSMinimumSystemVersion': '14.0', 'NSHighResolutionCapable': True}, stream)
     run(['codesign', '--force', '--deep', '--sign', '-', '--timestamp=none', app], stdout=subprocess.DEVNULL)
@@ -189,3 +189,4 @@ def main():
 
 
 if __name__ == '__main__': main()
+

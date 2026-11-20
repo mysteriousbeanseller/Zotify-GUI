@@ -20,3 +20,12 @@ settings.json
 queue.json
 tk-queue.json
 cd-project.json
+build-tools/
+native-windows/bin/
+native-windows/obj/
+native-windows-tests/bin/
+native-windows-tests/obj/
+cd-tests/bin/
+cd-tests/obj/
+release/
+

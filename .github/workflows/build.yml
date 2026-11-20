@@ -1,10 +1,19 @@
-name: Build desktop applications
+name: Build and release desktop apps
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish both platforms after all build checks pass
+        type: boolean
+        default: false
   push:
     branches: [main]
+    tags: ['v*']
 permissions:
   contents: read
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   windows:
     runs-on: windows-2022
@@ -14,24 +23,24 @@ jobs:
         with:
           python-version: '3.11.9'
           architecture: x64
-      - run: python -m pip install -r requirements.txt
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.428'
+      - run: python release_tools/install_requirements.py
       - run: python -m unittest discover -s tests -v
       - run: python release_tools/fetch_dependencies.py windows
       - run: python build_windows.py
-      - name: Launch packaged GUI in an isolated profile
-        shell: pwsh
-        run: |
-          $env:ZOTIFY_APP_HOME = "$env:RUNNER_TEMP\zotify-smoke"
-          $report = "$env:RUNNER_TEMP\smoke.json"
-          $process = Start-Process -FilePath "dist\Zotify-GUI-Windows\Zotify-GUI.exe" -ArgumentList @('--smoke-test', $report) -PassThru
-          if (-not $process.WaitForExit(60000)) { $process.Kill(); throw 'GUI launch timed out' }
-          if ($process.ExitCode -ne 0) { throw 'Packaged GUI failed' }
-          Get-Content $report
-          Compress-Archive -Path dist/Zotify-GUI-Windows -DestinationPath dist/Zotify-GUI-0.6.0-Windows-x64-preview.zip
+      - name: Build WinUI and verify packaged launch
+        run: python build_winui.py --runtime dist/Zotify-GUI-Windows
+      - name: Non-destructive audio CD checks
+        run: dotnet run --project cd-tests/CdTests.csproj -- "${{ github.workspace }}/dist/Zotify-WinUI-Windows/bin"
+      - name: Package complete portable app
+        run: python -m release_tools.package_windows dist/Zotify-WinUI-Windows release/Zotify-Windows-x64.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: Windows-x64-preview
-          path: dist/*.zip
+          name: Windows-x64
+          path: release/*
+          if-no-files-found: error
   macos:
     runs-on: macos-15-intel
     steps:
@@ -42,15 +51,51 @@ jobs:
           pkgutil --check-signature /tmp/python.pkg
           sudo installer -pkg /tmp/python.pkg -target /
           /Library/Frameworks/Python.framework/Versions/3.11/bin/python3 -m venv .build-venv
-          .build-venv/bin/python -m pip install -r requirements.txt
+          .build-venv/bin/python release_tools/install_requirements.py
       - run: .build-venv/bin/python -m unittest discover -s tests -v
       - run: .build-venv/bin/python release_tools/fetch_dependencies.py macos
       - run: .build-venv/bin/python native/build_swift.py --test
       - run: .build-venv/bin/python build_native.py --ffmpeg vendor/media/ffmpeg --packages .build-venv/lib/python3.11/site-packages
-      - run: .build-venv/bin/python -m release_tools.package_dmg 'dist/Zotify Desktop.app' dist/Zotify-Desktop-0.6.0-Intel.dmg
+      - name: Create drag-to-Applications DMG
+        run: .build-venv/bin/python -m release_tools.package_dmg 'dist/Zotify Desktop.app' release/Zotify-macOS-Intel.dmg
+      - name: Create and test relocated portable app ZIP
+        run: .build-venv/bin/python -m release_tools.package_macos_zip 'dist/Zotify Desktop.app' release/Zotify-macOS-Intel.zip
       - uses: actions/upload-artifact@v4
         with:
           name: macOS-Intel
-          path: |
-            dist/*.dmg
-            dist/*.sha256
+          path: release/*
+          if-no-files-found: error
+  release:
+    needs: [windows, macos]
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '*'
+          path: release
+          merge-multiple: true
+      - name: Publish complete release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_REF: ${{ github.ref }}
+          RELEASE_REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version=$(tr -d '\r\n' < VERSION)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$version"
+          if [[ "$RELEASE_REF" == refs/tags/* && "$RELEASE_REF_NAME" != "$tag" ]]; then
+            echo 'Tag must match VERSION'; exit 1
+          fi
+          test -f release/Zotify-Windows-x64.zip
+          test -f release/Zotify-macOS-Intel.dmg
+          test -f release/Zotify-macOS-Intel.zip
+          (cd release && sha256sum -c ./*.sha256)
+          gh release create "$tag" release/* --draft --target "$GITHUB_SHA" --title "Zotify $version - Windows & Mac" --notes-file RELEASE-NOTES.md
+          gh release edit "$tag" --draft=false --latest
+
